@@ -42,6 +42,22 @@ canvas{background:#fff;border-radius:14px;border:2px solid var(--line);width:100
 .off{color:#b0a89a;font-size:14px}
 .err{color:#e5484d;min-height:1.2em;margin:8px 0 0}
 .link{word-break:break-all;font-size:14px;color:var(--muted)}
+/* инструменты рисования: крупнее и с просветом между группами */
+.dtools{display:flex;flex-direction:column;gap:14px;margin:14px 0}
+.grp{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tool{padding:10px 18px;font-size:17px;border-radius:14px;box-shadow:0 4px 0 var(--line)}
+.tool.on{background:var(--accent2);color:#fff}
+.sw{width:38px;height:38px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px var(--line);cursor:pointer;padding:0}
+.sw.on{box-shadow:0 0 0 4px #000}
+.pick{width:52px;height:44px;border:2px solid var(--line);border-radius:12px;padding:0;background:none}
+.swatch{width:52px;height:44px;border-radius:12px;border:2px solid var(--line);display:inline-block}
+.lbl{font-size:17px;display:flex;gap:8px;align-items:center}
+.lbl input[type=range]{width:180px;accent-color:var(--accent2)}
+.lbl select{font-size:17px;padding:8px 10px;border-radius:10px;border:2px solid var(--line)}
+.grp button{padding:11px 20px;font-size:17px}
+canvas{max-height:70vh}
+main{max-width:980px}
+header{max-width:980px}
 </style>
 </head>
 <body>
