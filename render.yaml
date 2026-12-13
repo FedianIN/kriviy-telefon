@@ -1,0 +1,9 @@
+# Blueprint для Render: сервер игры без зависимостей, просто запускаем node.
+services:
+  - type: web
+    name: kriviy-telefon
+    runtime: node
+    plan: free
+    buildCommand: echo "no dependencies"
+    startCommand: node server.js
+    healthCheckPath: /

@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кривой телефон — по сети</title>
+<style>
+:root{--bg:#fff7e8;--ink:#1d1b2e;--accent:#7c5cff;--accent2:#ff6b8b;--card:#fff;--line:#e6dcc6;--muted:#6b6460}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+header{padding:14px 20px;display:flex;align-items:center;gap:12px;max-width:760px;margin:0 auto}
+.logo{font-weight:800;font-size:20px;color:var(--accent);flex:1}
+main{max-width:760px;margin:0 auto;padding:4px 16px 48px}
+.card{background:var(--card);border-radius:20px;padding:24px;box-shadow:0 8px 30px rgba(60,40,10,.08)}
+h1{font-size:34px;margin:6px 0 8px}
+h2{font-size:24px;margin:0 0 12px}
+.muted{color:var(--muted);margin:6px 0 14px;line-height:1.45}
+button{font:inherit;border:0;border-radius:14px;padding:12px 20px;background:var(--accent);color:#fff;cursor:pointer;font-weight:700}
+button:hover:not(:disabled){filter:brightness(1.08)}
+button:disabled{opacity:.5;cursor:default}
+button.ghost{background:#efe7d6;color:var(--ink)}
+input[type=text],textarea{width:100%;font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2px solid var(--line);background:#fffdf8;color:var(--ink)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.center{text-align:center}
+.timer{font-variant-numeric:tabular-nums;font-weight:800;font-size:18px;color:var(--accent2)}
+.bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;color:var(--muted);font-size:14px;gap:8px;flex-wrap:wrap}
+.prompt{font-size:26px;font-weight:800;margin:4px 0 14px;text-align:center;line-height:1.25;overflow-wrap:anywhere}
+canvas{background:#fff;border-radius:14px;border:2px solid var(--line);width:100%;height:auto;touch-action:none;cursor:crosshair;display:block}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.sw{width:30px;height:30px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px #d9cdb5;cursor:pointer;padding:0}
+.sw.on{box-shadow:0 0 0 3px var(--ink)}
+.size{width:38px;height:38px;border-radius:10px;background:#efe7d6;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;color:var(--ink)}
+.size.on{background:var(--ink);color:#fff}
+.size i{display:block;border-radius:50%;background:currentColor}
+.shot{width:100%;border-radius:14px;border:2px solid var(--line);background:#fff;display:block}
+.entry{margin:14px 0;padding:14px 16px;border-radius:14px;background:#fbf6ea}
+.entry .who{font-size:13px;color:#8a7f72;margin-bottom:6px}
+.entry .txt{font-size:24px;font-weight:700;overflow-wrap:anywhere}
+.code{font-size:44px;font-weight:800;letter-spacing:.2em;color:var(--accent);margin:8px 0}
+.players{list-style:none;padding:0;margin:12px 0}
+.players li{padding:10px 14px;border-radius:12px;background:#fbf6ea;margin-bottom:8px;display:flex;justify-content:space-between}
+.off{color:#b0a89a;font-size:14px}
+.err{color:#e5484d;min-height:1.2em;margin:8px 0 0}
+.link{word-break:break-all;font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">Кривой телефон</span>
+  <button class="ghost" id="exit" style="display:none">Выйти</button>
+</header>
+<main id="app"></main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const app = $('#app');
+const COLORS = ['#1d1b2e','#e5484d','#f59e0b','#22c55e','#3b82f6','#7c5cff','#ec4899'];
+// Адрес сервера игры. Пусто = сервер на том же сайте. Для GitLab Pages CI подставляет сюда адрес Render.
+const API_BASE = '';
+
+const S = {
+  pid: sessionStorage.getItem('tel_pid'),
+  code: sessionStorage.getItem('tel_code'),
+  name: sessionStorage.getItem('tel_name'),
+  es: null,
+  phase: 'home',
+  players: [],
+  host: false,
+  status: null,
+  timerId: null,
+};
+
+const mod = (a, n) => ((a % n) + n) % n;
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const once = (fn) => { let done = false; return (...a) => { if (done) return; done = true; return fn(...a); }; };
+const stageName = (st) => st === 'write' ? 'Фраза' : st === 'draw' ? 'Рисунок' : 'Угадывание';
+
+async function api(path, body) {
+  const r = await fetch(API_BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Ошибка сервера');
+  return j;
+}
+
+function clearTimer() { if (S.timerId) { clearInterval(S.timerId); S.timerId = null; } }
+function startTimer(deadline, onZero) {
+  clearTimer();
+  const el = document.getElementById('timer');
+  let fired = false;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    if (el) el.textContent = '⏱ ' + left + ' с';
+    if (left <= 0 && !fired) { fired = true; onZero && onZero(); }
+  };
+  tick();
+  S.timerId = setInterval(tick, 250);
+}
+
+function setSession(pid, code, name) {
+  S.pid = pid; S.code = code; S.name = name;
+  sessionStorage.setItem('tel_pid', pid);
+  sessionStorage.setItem('tel_code', code);
+  sessionStorage.setItem('tel_name', name);
+}
+function clearSession() {
+  S.pid = S.code = S.name = null;
+  ['tel_pid','tel_code','tel_name'].forEach(k => sessionStorage.removeItem(k));
+}
+
+function leave() {
+  clearTimer();
+  if (S.es) { S.es.close(); S.es = null; }
+  clearSession();
+  renderHome();
+}
+$('#exit').onclick = () => { if (confirm('Выйти из игры?')) leave(); };
+function showExit(on) { $('#exit').style.display = on ? '' : 'none'; }
+
+/* ---------- Главное меню ---------- */
+function renderHome(msg) {
+  showExit(false);
+  const preCode = new URLSearchParams(location.search).get('code') || '';
+  app.innerHTML = `
+  <div class="card">
+    <h1>Кривой телефон</h1>
+    <p class="muted">Каждый пишет фразу, соседи рисуют и угадывают по кругу. Игроки могут сидеть за разными компьютерами или телефонами, если все в одной сети.</p>
+    <label for="name"><b>Ваше имя</b></label>
+    <input type="text" id="name" maxlength="20" value="${esc(S.name || '')}" style="margin:6px 0 16px">
+    <div class="row"><button id="create">Создать комнату</button></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
+    <label for="code"><b>Код комнаты</b> — от создателя игры</label>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="code" maxlength="4" value="${esc(preCode)}" style="width:160px;text-transform:uppercase;letter-spacing:.2em;font-weight:800">
+      <button class="ghost" id="join">Войти в комнату</button>
+    </div>
+    <p class="err" id="err">${msg ? esc(msg) : ''}</p>
+  </div>`;
+
+  const getName = () => $('#name').value.trim();
+  const fail = (e) => { $('#err').textContent = e.message; };
+
+  $('#create').onclick = async () => {
+    const name = getName();
+    if (!name) return fail(new Error('Введите имя'));
+    try { const r = await api('/api/create', { name }); setSession(r.pid, r.code, name); history.replaceState(null, '', '/'); connect(); }
+    catch (e) { fail(e); }
+  };
+  $('#join').onclick = async () => {
+    const name = getName();
+    const code = $('#code').value.trim().toUpperCase();
+    if (!name) return fail(new Error('Введите имя'));
+    if (code.length !== 4) return fail(new Error('Код комнаты — 4 символа'));
+    try { const r = await api('/api/join', { name, code }); setSession(r.pid, r.code, name); history.replaceState(null, '', '/'); connect(); }
+    catch (e) { fail(e); }
+  };
+}
+
+/* ---------- Подключение к событиям сервера ---------- */
+function connect() {
+  if (S.es) S.es.close();
+  showExit(true);
+  const es = new EventSource(API_BASE + '/api/events?pid=' + encodeURIComponent(S.pid));
+  S.es = es;
+  es.addEventListener('hello', e => {
+    const d = JSON.parse(e.data);
+    applyLobby(d);
+    if (d.phase === 'lobby') showLobby();
+  });
+  es.addEventListener('players', e => {
+    applyLobby(JSON.parse(e.data));
+    if (S.phase === 'lobby') showLobby();
+    else if (S.phase === 'waiting') updateWaiting();
+  });
+  es.addEventListener('phase', e => {
+    const d = JSON.parse(e.data);
+    if (d.phase === 'lobby') showLobby();
+  });
+  es.addEventListener('task', e => showTask(JSON.parse(e.data)));
+  es.addEventListener('status', e => { S.status = JSON.parse(e.data); if (S.phase === 'waiting') updateWaiting(); });
+  es.addEventListener('reveal', e => showReveal(JSON.parse(e.data)));
+  es.onerror = () => {
+    if (es.readyState === EventSource.CLOSED) {
+      clearSession(); showExit(false); renderHome('Соединение с сервером потеряно. Войдите заново.');
+    }
+  };
+}
+
+function applyLobby(d) {
+  S.code = d.code || S.code;
+  S.players = d.players || [];
+  S.host = !!d.host;
+}
+
+/* ---------- Лобби ---------- */
+function showLobby() {
+  clearTimer();
+  S.phase = 'lobby';
+  const link = location.origin + '/?code=' + S.code;
+  const list = S.players.map(p => `<li><span>${esc(p.name)}${p.name === S.name ? ' (вы)' : ''}</span>${p.online ? '' : '<span class="off">не в сети</span>'}</li>`).join('');
+  const enough = S.players.length >= 2;
+  app.innerHTML = `
+  <div class="card center">
+    <p class="muted">Код комнаты</p>
+    <div class="code">${esc(S.code)}</div>
+    <p class="muted">Пусть остальные откроют эту ссылку или введут код на главной странице:</p>
+    <p class="link">${esc(link)}</p>
+    <h2 style="margin-top:18px">Игроки (${S.players.length} из 8)</h2>
+    <ul class="players">${list}</ul>
+    ${S.host
+      ? `<div class="row" style="justify-content:center"><button id="start" ${enough ? '' : 'disabled'}>Начать игру</button></div>
+         <p class="muted">${enough ? '' : 'Нужно хотя бы 2 игрока.'}</p>`
+      : `<p class="muted">Ждём, пока создатель начнёт игру…</p>`}
+    <p class="err" id="err"></p>
+  </div>`;
+  if (S.host && $('#start')) $('#start').onclick = async () => {
+    try { await api('/api/start', { pid: S.pid }); }
+    catch (e) { $('#err').textContent = e.message; }
+  };
+}
+
+/* ---------- Ход: ожидание, фраза, рисунок, угадывание ---------- */
+function headerBar(t) {
+  return `<div class="bar"><span>${stageName(t.stage)} · раунд ${t.step + 1} из ${S.status ? S.status.total : S.players.length}</span><span class="timer" id="timer"></span></div>`;
+}
+
+function showTask(t) {
+  clearTimer();
+  S.phase = 'task';
+  const submitStep = t.step;
+  const send = once((value) => sendAnswer(submitStep, value));
+
+  if (t.stage === 'write') {
+    app.innerHTML = `
+    <div class="card">
+      ${headerBar(t)}
+      <h2>Придумайте смешную фразу или ситуацию</h2>
+      <input type="text" id="ans" maxlength="80" placeholder="Например: кот на велосипеде в космосе" autocomplete="off">
+      <div class="row" style="margin-top:14px"><button id="ok">Отправить</button></div>
+      <p class="err" id="err"></p>
+    </div>`;
+    const submit = () => send($('#ans').value);
+    $('#ok').onclick = submit;
+    $('#ans').addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+    startTimer(t.deadline, submit);
+    $('#ans').focus();
+    return;
+  }
+
+  if (t.stage === 'guess') {
+    const pic = t.image
+      ? `<img class="shot" src="${t.image}" alt="Рисунок для угадывания">`
+      : `<p class="muted">Рисунка не было. Придумайте, что бы это могло быть.</p>`;
+    app.innerHTML = `
+    <div class="card">
+      ${headerBar(t)}
+      <h2>Что здесь нарисовано?</h2>
+      ${pic}
+      <div style="margin-top:14px"><input type="text" id="ans" maxlength="80" placeholder="Напишите, что вы видите" autocomplete="off"></div>
+      <div class="row" style="margin-top:14px"><button id="ok">Отправить</button></div>
+      <p class="err" id="err"></p>
+    </div>`;
+    const submit = () => send($('#ans').value);
+    $('#ok').onclick = submit;
+    $('#ans').addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+    startTimer(t.deadline, submit);
+    $('#ans').focus();
+    return;
+  }
+
+  // draw
+  app.innerHTML = `
+  <div class="card">
+    ${headerBar(t)}
+    <div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>
+    <canvas id="cv" width="800" height="520"></canvas>
+    <div class="tools">
+      ${COLORS.map((col, i) => `<button class="sw${i === 0 ? ' on' : ''}" data-col="${col}" style="background:${col}" aria-label="Цвет ${col}"></button>`).join('')}
+      <button class="size on" data-size="6" aria-label="Тонкая кисть"><i style="width:8px;height:8px"></i></button>
+      <button class="size" data-size="16" aria-label="Средняя кисть"><i style="width:18px;height:18px"></i></button>
+      <button class="size" data-size="34" aria-label="Толстая кисть"><i style="width:30px;height:30px"></i></button>
+      <button class="ghost" id="eraser">Ластик</button>
+      <button class="ghost" id="undo">Назад</button>
+      <button class="ghost" id="clear">Очистить</button>
+    </div>
+    <div class="row"><button id="ok">Готово</button></div>
+    <p class="err" id="err"></p>
+  </div>`;
+
+  const cv = $('#cv'), ctx = cv.getContext('2d');
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+
+  let color = COLORS[0], size = 6, drawing = false, last = null;
+  const history = [];
+  const snap = () => { history.push(ctx.getImageData(0, 0, cv.width, cv.height)); if (history.length > 40) history.shift(); };
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId);
+    snap();
+    drawing = true;
+    last = pos(e);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(last.x, last.y, size / 2, 0, Math.PI * 2); ctx.fill();
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    const p = pos(e);
+    ctx.strokeStyle = color; ctx.lineWidth = size;
+    ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+    last = p;
+  });
+  const stop = () => { drawing = false; };
+  cv.addEventListener('pointerup', stop);
+  cv.addEventListener('pointercancel', stop);
+
+  document.querySelectorAll('.sw').forEach(b => b.onclick = () => {
+    color = b.dataset.col;
+    document.querySelectorAll('.sw').forEach(x => x.classList.toggle('on', x === b));
+  });
+  document.querySelectorAll('.size').forEach(b => b.onclick = () => {
+    size = +b.dataset.size;
+    document.querySelectorAll('.size').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('#eraser').onclick = () => { color = '#ffffff'; document.querySelectorAll('.sw').forEach(x => x.classList.remove('on')); };
+  $('#undo').onclick = () => { if (history.length) ctx.putImageData(history.pop(), 0, 0); };
+  $('#clear').onclick = () => { snap(); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height); };
+
+  const submit = () => send(cv.toDataURL('image/png'));
+  $('#ok').onclick = submit;
+  startTimer(t.deadline, submit);
+}
+
+async function sendAnswer(step, value) {
+  clearTimer();
+  try {
+    await api('/api/submit', { pid: S.pid, step, value });
+    showWaiting();
+  } catch (e) {
+    // Этап уже закрыт сервером по времени: новое задание придёт по событиям
+    if (S.phase === 'task') showWaiting(e.message);
+  }
+}
+
+function showWaiting(note) {
+  clearTimer();
+  S.phase = 'waiting';
+  app.innerHTML = `
+  <div class="card center">
+    <h2>Ответ отправлен</h2>
+    <p class="muted">Ждём остальных. Ещё не ответили: <span id="waiting"></span></p>
+    ${note ? `<p class="err">${esc(note)}</p>` : ''}
+  </div>`;
+  updateWaiting();
+}
+
+function updateWaiting() {
+  const el = document.getElementById('waiting');
+  if (!el) return;
+  const w = S.status && S.status.waiting ? S.status.waiting : [];
+  el.textContent = w.length ? w.join(', ') : 'никто — сейчас будет следующий этап';
+}
+
+/* ---------- Результаты ---------- */
+let rev = { ci: 0, ri: 0 };
+let revData = null;
+
+function entryHTML(chain, i) {
+  const it = chain.items[i];
+  const label = i === 0 ? `Фраза — ${esc(it.who)}`
+              : it.type === 'draw' ? `Нарисовал(а) — ${esc(it.who)}`
+              : `Угадал(а) — ${esc(it.who)}`;
+  const body = it.type === 'draw'
+    ? (it.value ? `<img class="shot" src="${it.value}" alt="Рисунок">` : `<p class="muted">Рисунок не сдали вовремя</p>`)
+    : `<div class="txt">«${esc(it.value)}»</div>`;
+  return `<div class="entry"><div class="who">${label}</div>${body}</div>`;
+}
+
+function showReveal(d) {
+  clearTimer();
+  S.phase = 'reveal';
+  revData = d;
+  rev = { ci: 0, ri: 0 };
+  renderRevealStep();
+}
+
+function renderRevealStep() {
+  const chain = revData.chains[rev.ci];
+  const isLastEntry = rev.ri >= chain.items.length - 1;
+  const isLastChain = rev.ci >= revData.chains.length - 1;
+  let entries = '';
+  for (let i = 0; i <= rev.ri && i < chain.items.length; i++) entries += entryHTML(chain, i);
+  const btn = isLastEntry ? (isLastChain ? 'Завершить' : 'Следующая цепочка') : 'Дальше';
+
+  app.innerHTML = `
+  <div class="card">
+    <div class="bar"><span>Цепочка ${rev.ci + 1} из ${revData.chains.length} · история игрока ${esc(chain.owner)}</span></div>
+    ${entries}
+    <div class="row" style="margin-top:12px"><button id="next">${btn}</button></div>
+  </div>`;
+
+  $('#next').onclick = () => {
+    if (!isLastEntry) rev.ri++;
+    else if (!isLastChain) { rev.ci++; rev.ri = 0; }
+    else return renderFinal();
+    renderRevealStep();
+  };
+}
+
+function renderFinal() {
+  app.innerHTML = `
+  <div class="card center">
+    <h1>Конец!</h1>
+    <p class="muted">Все истории рассказаны. Посмеялись?</p>
+    <div class="row" style="justify-content:center">
+      ${S.host
+        ? `<button id="again">Новая игра с этими игроками</button>`
+        : `<p class="muted">Ждём, пока создатель начнёт новую игру…</p>`}
+    </div>
+    <p class="err" id="err"></p>
+  </div>`;
+  if (S.host) $('#again').onclick = async () => {
+    try { await api('/api/again', { pid: S.pid }); }
+    catch (e) { $('#err').textContent = e.message; }
+  };
+}
+
+/* ---------- Старт страницы ---------- */
+if (S.pid && S.code) {
+  // переподключаемся к уже открытой игре (например, после перезагрузки вкладки)
+  connect();
+  showExit(true);
+  app.innerHTML = `<div class="card center"><p class="muted">Подключаемся к комнате ${esc(S.code)}…</p></div>`;
+} else {
+  renderHome();
+}
+</script>
+</body>
+</html>
