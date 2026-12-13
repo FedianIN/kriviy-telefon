@@ -246,6 +246,7 @@ function handleApi(pathname, b, res) {
     if (!room) return json(res, 404, { error: 'Комната с таким кодом не найдена' });
     const old = players.get(b.pid);
     if (old && old.room === room) return json(res, 200, { pid: old.pid, code });
+    if (room.players.some((x) => x.name === name)) return json(res, 409, { error: name + ' уже в этой комнате' });
     if (room.phase !== 'lobby') return json(res, 409, { error: 'Игра в этой комнате уже идёт' });
     if (room.players.length >= MAX_PLAYERS) return json(res, 409, { error: 'В комнате уже 8 игроков' });
     const p = addPlayer(room, name);
