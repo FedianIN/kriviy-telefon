@@ -11,6 +11,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const INDEX = path.join(__dirname, 'public', 'index.html');
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
+// Постоянная комната: создаётся при запуске сервера, всегда с одним кодом, не удаляется.
+const ROOM_CODE = process.env.ROOM_CODE || 'TEL3';
+const PEOPLE = ['Игорь', 'Николай', 'Алиса']; // имена участников; создатель комнаты — Игорь
 
 // Режимы игры. pattern: 'chain' — фраза → рисунок → угадывание, 'sketch' — фраза → рисунки по кругу.
 const MODES = {
@@ -18,15 +21,32 @@ const MODES = {
   fast:    { name: 'Быстрая', pattern: 'chain', write: 15, draw: 30, guess: 15 },
   long:    { name: 'Долгая',  pattern: 'chain', write: 60, draw: 90, guess: 45 },
   sketch:  { name: 'Только рисунки', pattern: 'sketch', write: 30, draw: 60, guess: 0 },
+  // Сборная картинка: 3 игрока по очереди рисуют голову, тело и ноги, в конце части склеиваются
+  corpse:  { name: 'Сборная картинка', pattern: 'corpse', write: 0, draw: 90, guess: 0 },
 };
 
 const rooms = new Map();   // код комнаты -> комната
 const players = new Map(); // pid -> игрок
 
+function makeRoom(code, permanent) {
+  return {
+    code, permanent, hostName: permanent ? 'Игорь' : null,
+    phase: 'lobby', modeKey: 'classic', cfg: MODES.classic,
+    players: [], chains: [], step: 0, n: 0, submitted: new Set(), timer: null, deadline: 0,
+  };
+}
+rooms.set(ROOM_CODE, makeRoom(ROOM_CODE, true));
+
+// Создатель комнаты: Игорь в постоянной комнате, иначе первый игрок
+function isHost(room, p) {
+  return room.hostName ? p.name === room.hostName : room.players[0] === p;
+}
+
 const mod = (a, n) => ((a % n) + n) % n;
 const uid = () => crypto.randomBytes(16).toString('hex');
 
 function stageOf(room, s) {
+  if (room.cfg.pattern === 'corpse') return 'draw';
   if (s === 0) return 'write';
   if (room.cfg.pattern === 'sketch') return 'draw';
   return s % 2 === 1 ? 'draw' : 'guess';
@@ -53,7 +73,7 @@ function lobbyInfo(room, p) {
   return {
     code: room.code,
     phase: room.phase,
-    host: room.players[0] === p,
+    host: isHost(room, p),
     mode: room.modeKey,
     modeName: MODES[room.modeKey].name,
     modes: Object.entries(MODES).map(([key, m]) => ({ key, name: m.name })),
@@ -84,7 +104,8 @@ function record(room, p, value) {
 function taskFor(room, p) {
   const s = room.step;
   const stage = stageOf(room, s);
-  const t = { step: s, stage, deadline: room.deadline };
+  const t = { step: s, stage, deadline: room.deadline, corpse: room.cfg.pattern === 'corpse' };
+  if (t.corpse) t.prompt = ['голову', 'тело', 'ноги'][s]; // какую часть рисовать
   if (s > 0) {
     const prev = room.chains[p.chain].items[s - 1];
     // предыдущая запись — текст (показываем фразу) или рисунок (показываем картинку)
@@ -100,11 +121,16 @@ function statusFor(room) {
     stage: stageOf(room, room.step),
     total: room.n,
     deadline: room.deadline,
-    waiting: room.players.filter((p) => !room.submitted.has(p.pid)).map((p) => p.name),
+    waiting: room.cfg.pattern === 'corpse'
+      ? [room.players[room.step].name]
+      : room.players.filter((p) => !room.submitted.has(p.pid)).map((p) => p.name),
   };
 }
 
 function revealData(room) {
+  if (room.cfg.pattern === 'corpse') {
+    return { corpse: room.chains[0].items.map((it) => it.value), names: room.players.map((p) => p.name) };
+  }
   return {
     chains: room.chains.map((ch) => ({
       owner: room.players[ch.owner].name,
@@ -120,7 +146,9 @@ function revealData(room) {
 function startGame(room) {
   room.cfg = MODES[room.modeKey];
   room.n = room.players.length;
-  room.chains = room.players.map((_, i) => ({ owner: i, items: [] }));
+  room.chains = room.cfg.pattern === 'corpse'
+    ? [{ owner: 0, items: [] }]  // одна общая цепочка: части по очереди
+    : room.players.map((_, i) => ({ owner: i, items: [] }));
   room.step = 0;
   room.phase = 'play';
   broadcast(room, 'phase', { phase: 'play' });
@@ -134,14 +162,21 @@ function startStep(room) {
   const sec = room.cfg[stage];
   room.submitted = new Set();
   room.deadline = Date.now() + sec * 1000;
+  const active = room.cfg.pattern === 'corpse' ? room.players[room.step] : null;
   room.players.forEach((p, pi) => {
+    if (active) {
+      p.chain = 0;
+      if (p === active) send(p, 'task', taskFor(room, p));
+      else send(p, 'wait', {});
+      return;
+    }
     p.chain = mod(pi - room.step, room.n); // чья цепочка сейчас у этого игрока
     send(p, 'task', taskFor(room, p));
   });
   broadcast(room, 'status', statusFor(room));
   room.timer = setTimeout(() => {
     // время вышло: неотправленное заменяем заглушкой
-    room.players.forEach((p) => { if (!room.submitted.has(p.pid)) record(room, p, null); });
+    room.players.forEach((p) => { if (!room.submitted.has(p.pid) && (!active || p === active)) record(room, p, null); });
     room.step++;
     startStep(room);
   }, sec * 1000 + 800);
@@ -165,7 +200,7 @@ function removePlayer(room, p) {
   players.delete(p.pid);
   if (room.players.length === 0) {
     clearTimeout(room.timer);
-    rooms.delete(room.code);
+    if (!room.permanent) rooms.delete(room.code);
   } else {
     broadcastLobby(room);
   }
@@ -188,7 +223,8 @@ function onEvents(req, res, url) {
   send(p, 'hello', { ...lobbyInfo(room, p), you: p.name });
   if (room.phase === 'play' && room.step < room.n) {
     send(p, 'status', statusFor(room));
-    if (!room.submitted.has(p.pid)) send(p, 'task', taskFor(room, p));
+    if (room.cfg.pattern === 'corpse' && p !== room.players[room.step]) send(p, 'wait', {});
+    else if (!room.submitted.has(p.pid)) send(p, 'task', taskFor(room, p));
   }
   if (room.phase === 'reveal') send(p, 'reveal', revealData(room));
   broadcastLobby(room);
@@ -197,7 +233,7 @@ function onEvents(req, res, url) {
   req.on('close', () => {
     clearInterval(ping);
     if (p.sse === res) p.sse = null;
-    if (room.phase === 'lobby') {
+    if (room.phase === 'lobby' && !room.permanent) {
       // даём 8 секунд на переподключение (например, после перезагрузки вкладки)
       setTimeout(() => {
         if (!p.sse && room.phase === 'lobby' && players.has(p.pid)) removePlayer(room, p);
@@ -232,7 +268,7 @@ function handleApi(pathname, b, res) {
     const name = cleanName(b.name);
     if (!name) return json(res, 400, { error: 'Введите имя' });
     const code = newCode();
-    const room = { code, phase: 'lobby', modeKey: 'classic', cfg: MODES.classic, players: [], chains: [], step: 0, n: 0, submitted: new Set(), timer: null, deadline: 0 };
+    const room = makeRoom(code, false);
     rooms.set(code, room);
     const p = addPlayer(room, name);
     return json(res, 200, { pid: p.pid, code });
@@ -246,7 +282,13 @@ function handleApi(pathname, b, res) {
     if (!room) return json(res, 404, { error: 'Комната с таким кодом не найдена' });
     const old = players.get(b.pid);
     if (old && old.room === room) return json(res, 200, { pid: old.pid, code });
-    if (room.players.some((x) => x.name === name)) return json(res, 409, { error: name + ' уже в этой комнате' });
+    if (room.permanent && !PEOPLE.includes(name)) return json(res, 400, { error: 'Выберите одного из участников' });
+    const same = room.players.find((x) => x.name === name);
+    if (same) {
+      // в постоянной комнате тот же человек просто возвращается на своё место
+      if (room.permanent) return json(res, 200, { pid: same.pid, code });
+      return json(res, 409, { error: name + ' уже в этой комнате' });
+    }
     if (room.phase !== 'lobby') return json(res, 409, { error: 'Игра в этой комнате уже идёт' });
     if (room.players.length >= MAX_PLAYERS) return json(res, 409, { error: 'В комнате уже 8 игроков' });
     const p = addPlayer(room, name);
@@ -259,7 +301,7 @@ function handleApi(pathname, b, res) {
   const room = p.room;
 
   if (pathname === '/api/mode') {
-    if (room.players[0] !== p) return json(res, 403, { error: 'Режим выбирает создатель комнаты' });
+    if (!isHost(room, p)) return json(res, 403, { error: 'Режим выбирает создатель комнаты' });
     if (room.phase !== 'lobby') return json(res, 409, { error: 'Игра уже идёт' });
     if (!MODES[b.mode]) return json(res, 400, { error: 'Неизвестный режим' });
     room.modeKey = b.mode;
@@ -268,9 +310,10 @@ function handleApi(pathname, b, res) {
   }
 
   if (pathname === '/api/start') {
-    if (room.players[0] !== p) return json(res, 403, { error: 'Начинает создатель комнаты' });
+    if (!isHost(room, p)) return json(res, 403, { error: 'Начинает создатель комнаты' });
     if (room.phase !== 'lobby') return json(res, 409, { error: 'Игра уже идёт' });
     if (room.players.length < MIN_PLAYERS) return json(res, 409, { error: 'Нужно хотя бы 2 игрока' });
+    if (MODES[room.modeKey].pattern === 'corpse' && room.players.length !== 3) return json(res, 409, { error: 'Сборная картинка — ровно для 3 игроков' });
     startGame(room);
     return json(res, 200, { ok: true });
   }
@@ -278,9 +321,11 @@ function handleApi(pathname, b, res) {
   if (pathname === '/api/submit') {
     if (room.phase !== 'play') return json(res, 409, { error: 'Сейчас нет активного хода' });
     if (b.step !== room.step) return json(res, 409, { error: 'Этап уже закрыт' });
+    if (room.cfg.pattern === 'corpse' && p !== room.players[room.step]) return json(res, 409, { error: 'Сейчас рисует другой игрок' });
     if (room.submitted.has(p.pid)) return json(res, 409, { error: 'Вы уже отправили ответ' });
     record(room, p, b.value);
-    if (room.submitted.size === room.n) {
+    const need = room.cfg.pattern === 'corpse' ? 1 : room.n;
+    if (room.submitted.size === need) {
       room.step++;
       startStep(room);
     } else {
@@ -290,7 +335,7 @@ function handleApi(pathname, b, res) {
   }
 
   if (pathname === '/api/again') {
-    if (room.players[0] !== p) return json(res, 403, { error: 'Только создатель комнаты' });
+    if (!isHost(room, p)) return json(res, 403, { error: 'Только создатель комнаты' });
     if (room.phase !== 'reveal') return json(res, 409, { error: 'Игра ещё идёт' });
     room.phase = 'lobby';
     broadcast(room, 'phase', { phase: 'lobby' });
@@ -330,6 +375,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log('Кривой телефон запущен.');
+  console.log('  Постоянная комната, код: ' + ROOM_CODE);
   console.log('  На этом компьютере:  http://localhost:' + PORT);
   for (const list of Object.values(os.networkInterfaces())) {
     for (const i of list || []) {

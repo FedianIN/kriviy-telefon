@@ -59,6 +59,8 @@ const COLORS = ['#1d1b2e','#e5484d','#f59e0b','#22c55e','#3b82f6','#7c5cff','#ec
 const API_BASE = '';
 // Постоянные участники: вы и ваши друзья. Имя вводить не нужно, выбираете кнопкой.
 const PEOPLE = ['Игорь', 'Николай', 'Алиса'];
+// Постоянная комната: всегда один и тот же код, создаётся сервером при запуске
+const ROOM = 'TEL3';
 
 const S = {
   pid: sessionStorage.getItem('tel_pid'),
@@ -139,10 +141,8 @@ function renderHome(msg) {
   </div>`;
 
   let picked = null;
-  document.querySelectorAll('[data-name]').forEach(b => b.onclick = () => {
-    picked = b.dataset.name;
-    document.querySelectorAll('[data-name]').forEach(x => { x.style.outline = x === b ? '3px solid var(--accent)' : 'none'; });
-  });
+  // Нажатие на имя сразу заводит в постоянную комнату
+  document.querySelectorAll('[data-name]').forEach(b => b.onclick = () => enterRoom(b.dataset.name));
   const getName = () => picked || '';
   const fail = (e) => { $('#err').textContent = e.message; };
 
@@ -160,6 +160,17 @@ function renderHome(msg) {
     try { const r = await api('/api/join', { name, code }); setSession(r.pid, r.code, name); history.replaceState(null, '', '/'); connect(); }
     catch (e) { fail(e); }
   };
+}
+
+async function enterRoom(name) {
+  try {
+    const r = await api('/api/join', { name, code: ROOM });
+    setSession(r.pid, r.code, name);
+    history.replaceState(null, '', location.pathname);
+    connect();
+  } catch (e) {
+    renderHome(e.message);
+  }
 }
 
 /* ---------- Подключение к событиям сервера ---------- */
@@ -185,6 +196,7 @@ function connect() {
   es.addEventListener('task', e => showTask(JSON.parse(e.data)));
   es.addEventListener('status', e => { S.status = JSON.parse(e.data); if (S.phase === 'waiting') updateWaiting(); });
   es.addEventListener('reveal', e => showReveal(JSON.parse(e.data)));
+  es.addEventListener('wait', () => showWaiting());
   es.onerror = () => {
     if (es.readyState === EventSource.CLOSED) {
       clearSession(); showExit(false); renderHome('Соединение с сервером потеряно. Войдите заново.');
@@ -289,9 +301,11 @@ function showTask(t) {
   <div class="card">
     ${headerBar(t)}
     ${t.prompt
-      ? `<div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>`
+      ? (t.corpse
+          ? `<div class="prompt">Нарисуйте ${esc(t.prompt)}</div>${t.step > 0 ? '<p class="muted" style="text-align:center">Верхний край — конец предыдущей части. Продолжите от него.</p>' : ''}`
+          : `<div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>`)
       : `<div class="prompt">Повторите этот рисунок</div>${t.image ? `<img class="shot" src="${t.image}" alt="Образец" style="margin-bottom:12px">` : ''}`}
-    <canvas id="cv" width="800" height="520"></canvas>
+    <canvas id="cv" width="800" height="${t.corpse ? 340 : 520}"></canvas>
     <div class="tools">
       ${COLORS.map((col, i) => `<button class="sw${i === 0 ? ' on' : ''}" data-col="${col}" style="background:${col}" aria-label="Цвет ${col}"></button>`).join('')}
       <button class="size on" data-size="6" aria-label="Тонкая кисть"><i style="width:8px;height:8px"></i></button>
@@ -307,7 +321,14 @@ function showTask(t) {
 
   const cv = $('#cv'), ctx = cv.getContext('2d');
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  // фон; в «Сборной картинке» сверху показываем нижний край предыдущей части
+  let stripImg = null;
+  const paintBase = () => {
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    if (stripImg) ctx.drawImage(stripImg, 0, stripImg.height - 50, stripImg.width, 50, 0, 0, cv.width, 50);
+  };
+  paintBase();
+  if (t.corpse && t.image) { stripImg = new Image(); stripImg.onload = paintBase; stripImg.src = t.image; }
 
   let color = COLORS[0], size = 6, drawing = false, last = null;
   const history = [];
@@ -343,7 +364,7 @@ function showTask(t) {
   });
   $('#eraser').onclick = () => { color = '#ffffff'; document.querySelectorAll('.sw').forEach(x => x.classList.remove('on')); };
   $('#undo').onclick = () => { if (history.length) ctx.putImageData(history.pop(), 0, 0); };
-  $('#clear').onclick = () => { snap(); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height); };
+  $('#clear').onclick = () => { snap(); paintBase(); };
 
   const submit = () => send(cv.toDataURL('image/png'));
   $('#ok').onclick = submit;
@@ -395,7 +416,39 @@ function entryHTML(chain, i) {
   return `<div class="entry"><div class="who">${label}</div>${body}</div>`;
 }
 
+// Сборная картинка: склеиваем три части в одно существо
+function showCorpseReveal(d) {
+  clearTimer();
+  S.phase = 'reveal';
+  const parts = d.corpse;
+  const cv = document.createElement('canvas');
+  cv.width = 800; cv.height = 340 * parts.length;
+  const ctx = cv.getContext('2d');
+  const loads = parts.map(src => new Promise(res => {
+    if (!src) return res(null);
+    const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src;
+  }));
+  Promise.all(loads).then(list => {
+    list.forEach((im, i) => { if (im) ctx.drawImage(im, 0, i * 340, 800, 340); });
+    app.innerHTML = `
+    <div class="card center">
+      <h2>Получилось!</h2>
+      <img class="shot" src="${cv.toDataURL('image/png')}" alt="Сборная картинка">
+      <p class="muted">Голова — ${esc(d.names[0])} · Тело — ${esc(d.names[1])} · Ноги — ${esc(d.names[2])}</p>
+      <div class="row" style="justify-content:center;margin-top:14px">
+        ${S.host ? '<button id="again">Новая игра с этими игроками</button>' : '<p class="muted">Ждём, пока Игорь начнёт новую игру…</p>'}
+      </div>
+      <p class="err" id="err"></p>
+    </div>`;
+    if (S.host) $('#again').onclick = async () => {
+      try { await api('/api/again', { pid: S.pid }); }
+      catch (e) { $('#err').textContent = e.message; }
+    };
+  });
+}
+
 function showReveal(d) {
+  if (d.corpse) return showCorpseReveal(d);
   clearTimer();
   S.phase = 'reveal';
   revData = d;
@@ -451,7 +504,10 @@ if (S.pid && S.code) {
   showExit(true);
   app.innerHTML = `<div class="card center"><p class="muted">Подключаемся к комнате ${esc(S.code)}…</p></div>`;
 } else {
-  renderHome();
+  // ссылка вида .../?who=Николай заводит сразу в комнату, без выбора имени
+  const who = new URLSearchParams(location.search).get('who');
+  if (who && PEOPLE.includes(who)) enterRoom(who);
+  else renderHome();
 }
 </script>
 </body>
