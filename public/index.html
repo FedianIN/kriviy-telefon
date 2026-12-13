@@ -106,6 +106,20 @@ function setSession(pid, code, name) {
   sessionStorage.setItem('tel_pid', pid);
   sessionStorage.setItem('tel_code', code);
   sessionStorage.setItem('tel_name', name);
+  // запоминаем идентификаторы всех, кто играет с этого устройства
+  const map = JSON.parse(sessionStorage.getItem('tel_pids') || '{}');
+  map[name] = pid;
+  sessionStorage.setItem('tel_pids', JSON.stringify(map));
+}
+
+// Передача устройства: переключаемся на другого игрока, который сидит за этим же компьютером
+function switchTo(name) {
+  const map = JSON.parse(sessionStorage.getItem('tel_pids') || '{}');
+  clearTimer();
+  S.phase = 'switching';
+  app.innerHTML = `<div class="card center"><p class="muted">Переходим к игроку ${esc(name)}…</p></div>`;
+  if (map[name]) { setSession(map[name], ROOM, name); connect(); }
+  else enterRoom(name);
 }
 function clearSession() {
   S.pid = S.code = S.name = null;
@@ -196,7 +210,11 @@ function connect() {
     if (d.phase === 'lobby') showLobby();
   });
   es.addEventListener('task', e => showTask(JSON.parse(e.data)));
-  es.addEventListener('status', e => { S.status = JSON.parse(e.data); if (S.phase === 'waiting') updateWaiting(); });
+  es.addEventListener('status', e => {
+    S.status = JSON.parse(e.data);
+    if (S.phase === 'switching') return showWaiting();
+    if (S.phase === 'waiting') updateWaiting();
+  });
   es.addEventListener('reveal', e => showReveal(JSON.parse(e.data)));
   es.addEventListener('wait', () => showWaiting());
   es.onerror = () => {
@@ -251,7 +269,7 @@ function showLobby() {
 
 /* ---------- Ход: ожидание, фраза, рисунок, угадывание ---------- */
 function headerBar(t) {
-  return `<div class="bar"><span>${stageName(t.stage)} · раунд ${t.step + 1} из ${S.status ? S.status.total : S.players.length}</span><span class="timer" id="timer"></span></div>`;
+  return `<div class="bar"><span>${esc(S.name)} · ${stageName(t.stage)} · раунд ${t.step + 1} из ${S.status ? S.status.total : S.players.length}</span><span class="timer" id="timer"></span></div>`;
 }
 
 function showTask(t) {
@@ -387,12 +405,16 @@ async function sendAnswer(step, value) {
 function showWaiting(note) {
   clearTimer();
   S.phase = 'waiting';
+  // те, кто ещё не ответил, и кому нужно передать устройство
+  const handoff = ((S.status && S.status.waiting) || []).filter(n => n !== S.name && PEOPLE.includes(n));
   app.innerHTML = `
   <div class="card center">
     <h2>Ответ отправлен</h2>
     <p class="muted">Ждём остальных. Ещё не ответили: <span id="waiting"></span></p>
+    ${handoff.length ? `<p class="muted">Передайте устройство:</p><div class="row" style="justify-content:center">${handoff.map(n => `<button data-switch="${esc(n)}">Передать: ${esc(n)}</button>`).join('')}</div>` : ''}
     ${note ? `<p class="err">${esc(note)}</p>` : ''}
   </div>`;
+  document.querySelectorAll('[data-switch]').forEach(b => b.onclick = () => switchTo(b.dataset.switch));
   updateWaiting();
 }
 
