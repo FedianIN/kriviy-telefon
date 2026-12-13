@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Кривой телефон — по сети</title>
 <style>
-:root{--bg:#fff7e8;--ink:#1d1b2e;--accent:#7c5cff;--accent2:#ff6b8b;--card:#fff;--line:#e6dcc6;--muted:#6b6460}
+:root{--bg:#141a2e;--ink:#eef1ff;--accent:#3ddc97;--accent2:#ffb020;--card:#1d2542;--line:#33406b;--muted:#9aa6d1}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
 header{padding:14px 20px;display:flex;align-items:center;gap:12px;max-width:760px;margin:0 auto}
 .logo{font-weight:800;font-size:20px;color:var(--accent);flex:1}
 main{max-width:760px;margin:0 auto;padding:4px 16px 48px}
-.card{background:var(--card);border-radius:20px;padding:24px;box-shadow:0 8px 30px rgba(60,40,10,.08)}
+.card{background:var(--card);border-radius:22px;padding:24px;box-shadow:0 10px 36px rgba(0,0,0,.35);border:2px solid var(--line)}
 h1{font-size:34px;margin:6px 0 8px}
 h2{font-size:24px;margin:0 0 12px}
 .muted{color:var(--muted);margin:6px 0 14px;line-height:1.45}
-button{font:inherit;border:0;border-radius:14px;padding:12px 20px;background:var(--accent);color:#fff;cursor:pointer;font-weight:700}
+button{font:inherit;border:0;border-radius:14px;padding:12px 20px;background:var(--accent);color:#0b1020;cursor:pointer;font-weight:700}
 button:hover:not(:disabled){filter:brightness(1.08)}
 button:disabled{opacity:.5;cursor:default}
-button.ghost{background:#efe7d6;color:var(--ink)}
-input[type=text],textarea{width:100%;font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2px solid var(--line);background:#fffdf8;color:var(--ink)}
+button.ghost{background:#2a355f;color:var(--ink)}
+input[type=text],textarea{width:100%;font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2px solid var(--line);background:#111731;color:var(--ink)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .center{text-align:center}
 .timer{font-variant-numeric:tabular-nums;font-weight:800;font-size:18px;color:var(--accent2)}
@@ -29,16 +29,16 @@ canvas{background:#fff;border-radius:14px;border:2px solid var(--line);width:100
 .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
 .sw{width:30px;height:30px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px #d9cdb5;cursor:pointer;padding:0}
 .sw.on{box-shadow:0 0 0 3px var(--ink)}
-.size{width:38px;height:38px;border-radius:10px;background:#efe7d6;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;color:var(--ink)}
-.size.on{background:var(--ink);color:#fff}
+.size{width:38px;height:38px;border-radius:10px;background:#2a355f;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;color:var(--ink)}
+.size.on{background:var(--accent);color:#0b1020}
 .size i{display:block;border-radius:50%;background:currentColor}
 .shot{width:100%;border-radius:14px;border:2px solid var(--line);background:#fff;display:block}
-.entry{margin:14px 0;padding:14px 16px;border-radius:14px;background:#fbf6ea}
+.entry{margin:14px 0;padding:14px 16px;border-radius:14px;background:#26305a}
 .entry .who{font-size:13px;color:#8a7f72;margin-bottom:6px}
 .entry .txt{font-size:24px;font-weight:700;overflow-wrap:anywhere}
 .code{font-size:44px;font-weight:800;letter-spacing:.2em;color:var(--accent);margin:8px 0}
 .players{list-style:none;padding:0;margin:12px 0}
-.players li{padding:10px 14px;border-radius:12px;background:#fbf6ea;margin-bottom:8px;display:flex;justify-content:space-between}
+.players li{padding:10px 14px;border-radius:12px;background:#26305a;margin-bottom:8px;display:flex;justify-content:space-between}
 .off{color:#b0a89a;font-size:14px}
 .err{color:#e5484d;min-height:1.2em;margin:8px 0 0}
 .link{word-break:break-all;font-size:14px;color:var(--muted)}
