@@ -118,7 +118,7 @@ function switchTo(name) {
   clearTimer();
   S.phase = 'switching';
   app.innerHTML = `<div class="card center"><p class="muted">Переходим к игроку ${esc(name)}…</p></div>`;
-  if (map[name]) { setSession(map[name], ROOM, name); connect(); }
+  if (map[name]) { setSession(map[name], S.code || ROOM, name); connect(); }
   else enterRoom(name);
 }
 function clearSession() {
@@ -153,6 +153,9 @@ function renderHome(msg) {
       <input type="text" id="code" maxlength="4" value="${esc(preCode)}" style="width:160px;text-transform:uppercase;letter-spacing:.2em;font-weight:800">
       <button class="ghost" id="join">Войти в комнату</button>
     </div>
+    <hr style="border:0;border-top:2px dashed var(--line);margin:18px 0">
+    <p class="muted"><b>Для проверки:</b> одна кнопка заводит всех троих с этого устройства, а ходы переключаются кнопками «Передать».</p>
+    <div class="row"><button class="ghost" id="testgame">Тест: играть за всех троих</button></div>
     <p class="err" id="err">${msg ? esc(msg) : ''}</p>
   </div>`;
 
@@ -160,6 +163,7 @@ function renderHome(msg) {
   // Нажатие на имя сразу заводит в постоянную комнату
   document.querySelectorAll('[data-name]').forEach(b => b.onclick = () => enterRoom(b.dataset.name));
   const getName = () => picked || '';
+  $('#testgame').onclick = testStart;
   const fail = (e) => { $('#err').textContent = e.message; };
 
   $('#create').onclick = async () => {
@@ -178,10 +182,27 @@ function renderHome(msg) {
   };
 }
 
-async function enterRoom(name) {
+async function enterRoom(name, code = ROOM) {
   try {
-    const r = await api('/api/join', { name, code: ROOM });
+    const r = await api('/api/join', { name, code });
     setSession(r.pid, r.code, name);
+    history.replaceState(null, '', location.pathname);
+    connect();
+  } catch (e) {
+    renderHome(e.message);
+  }
+}
+
+// Тестовая игра: заходим за всех троих с этого устройства и переключаемся между ними кнопками
+async function testStart() {
+  try {
+    const map = {};
+    for (const n of PEOPLE) {
+      const r = await api('/api/join', { name: n, code: 'TEST' });
+      map[n] = r.pid;
+    }
+    sessionStorage.setItem('tel_pids', JSON.stringify(map));
+    setSession(map['Игорь'], 'TEST', 'Игорь');
     history.replaceState(null, '', location.pathname);
     connect();
   } catch (e) {
@@ -316,24 +337,44 @@ function showTask(t) {
     return;
   }
 
-  // draw
+  // draw: рисование с инструментами
+  const TOOLS = [
+    ['brush', 'Кисть'], ['eraser', 'Ластик'], ['fill', 'Заливка'], ['pick', 'Пипетка'],
+    ['line', 'Линия'], ['rect', 'Квадрат'], ['ellipse', 'Овал'], ['spray', 'Спрей'], ['stamp', 'Штамп'],
+  ];
+  const PALETTE = ['#1d1b2e', '#ffffff', '#e5484d', '#ff8a3d', '#ffc93c', '#a3e635', '#22c55e', '#14b8a6',
+    '#38bdf8', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#8b5e3c', '#9ca3af', '#fde68a'];
+  const H = t.corpse ? 340 : 520;
   app.innerHTML = `
   <div class="card">
     ${headerBar(t)}
-    ${t.prompt
-      ? (t.corpse
-          ? `<div class="prompt">Нарисуйте ${esc(t.prompt)}</div>${t.step > 0 ? '<p class="muted" style="text-align:center">Верхний край — конец предыдущей части. Продолжите от него.</p>' : ''}`
-          : `<div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>`)
-      : `<div class="prompt">Повторите этот рисунок</div>${t.image ? `<img class="shot" src="${t.image}" alt="Образец" style="margin-bottom:12px">` : ''}`}
-    <canvas id="cv" width="800" height="${t.corpse ? 340 : 520}"></canvas>
-    <div class="tools">
-      ${COLORS.map((col, i) => `<button class="sw${i === 0 ? ' on' : ''}" data-col="${col}" style="background:${col}" aria-label="Цвет ${col}"></button>`).join('')}
-      <button class="size on" data-size="6" aria-label="Тонкая кисть"><i style="width:8px;height:8px"></i></button>
-      <button class="size" data-size="16" aria-label="Средняя кисть"><i style="width:18px;height:18px"></i></button>
-      <button class="size" data-size="34" aria-label="Толстая кисть"><i style="width:30px;height:30px"></i></button>
-      <button class="ghost" id="eraser">Ластик</button>
-      <button class="ghost" id="undo">Назад</button>
-      <button class="ghost" id="clear">Очистить</button>
+    ${t.corpse
+      ? `<div class="prompt">Нарисуйте ${esc(t.prompt)}</div>${t.step > 0 ? '<p class="muted" style="text-align:center">Верхний край — конец предыдущей части. Продолжите от него.</p>' : ''}`
+      : (t.prompt
+          ? `<div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>`
+          : `<div class="prompt">Повторите этот рисунок</div>${t.image ? `<img class="shot" src="${t.image}" alt="Образец" style="margin-bottom:12px">` : ''}`)}
+    <div class="dtools">
+      <div class="grp">${TOOLS.map(([k, label]) => `<button class="tool" data-tool="${k}">${label}</button>`).join('')}</div>
+    </div>
+    <canvas id="cv" width="800" height="${H}"></canvas>
+    <div class="dtools">
+      <div class="grp">
+        ${PALETTE.map(c => `<button class="sw" data-col="${c}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}
+        <input type="color" id="pick" value="#1d1b2e" class="pick" title="Свой цвет">
+        <span id="swatch" class="swatch" title="Текущий цвет"></span>
+      </div>
+      <div class="grp">
+        <label class="lbl">Яркость <input type="range" id="bright" min="-80" max="80" value="0"></label>
+        <label class="lbl">Размер <input type="range" id="size" min="2" max="60" value="8"></label>
+        <label class="lbl">Непрозрачность <input type="range" id="alpha" min="10" max="100" value="100"></label>
+      </div>
+      <div class="grp">
+        <label class="lbl"><input type="checkbox" id="mirror"> Зеркало</label>
+        <label class="lbl">Штамп: <select id="stamp"><option value="star">звезда</option><option value="heart">сердце</option><option value="sun">солнце</option></select></label>
+        <button class="ghost" id="undo">Назад</button>
+        <button class="ghost" id="redo">Вперёд</button>
+        <button class="ghost" id="clear">Очистить</button>
+      </div>
     </div>
     <div class="row"><button id="ok">Готово</button></div>
     <p class="err" id="err"></p>
@@ -341,6 +382,7 @@ function showTask(t) {
 
   const cv = $('#cv'), ctx = cv.getContext('2d');
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
   // фон; в «Сборной картинке» сверху показываем нижний край предыдущей части
   let stripImg = null;
   const paintBase = () => {
@@ -350,40 +392,171 @@ function showTask(t) {
   paintBase();
   if (t.corpse && t.image) { stripImg = new Image(); stripImg.onload = paintBase; stripImg.src = t.image; }
 
-  let color = COLORS[0], size = 6, drawing = false, last = null;
-  const history = [];
-  const snap = () => { history.push(ctx.getImageData(0, 0, cv.width, cv.height)); if (history.length > 40) history.shift(); };
-  const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+  // состояние инструментов
+  let tool = 'brush', size = 8, alpha = 1, mirror = false, stampKind = 'star';
+  let base = '#1d1b2e', shade = 0;
+  const colorNow = () => (shade >= 0 ? mix(base, '#ffffff', shade) : mix(base, '#000000', -shade));
+  const updSwatch = () => { $('#swatch').style.background = colorNow(); };
+  const setTool = (k) => {
+    tool = k;
+    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === k));
+  };
+  setTool('brush');
+  updSwatch();
 
+  // история: назад и вперёд
+  const hist = [], redo = [];
+  const grab = () => ctx.getImageData(0, 0, cv.width, cv.height);
+  const put = (img) => ctx.putImageData(img, 0, 0);
+  const snap = () => { hist.push(grab()); if (hist.length > 50) hist.shift(); redo.length = 0; };
+
+  const pos = (e) => {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height };
+  };
+  const mirrorX = (p) => ({ x: cv.width - p.x, y: p.y });
+
+  function seg(a, b, c) {
+    ctx.strokeStyle = c; ctx.lineWidth = size;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  function dotAt(p, c) {
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(p.x, p.y, size / 2, 0, Math.PI * 2); ctx.fill();
+  }
+  function drawShape(kind, a, b) {
+    const c = colorNow();
+    const pairs = mirror ? [[a, b], [mirrorX(a), mirrorX(b)]] : [[a, b]];
+    ctx.strokeStyle = c; ctx.lineWidth = size;
+    pairs.forEach(([p, q]) => {
+      ctx.beginPath();
+      if (kind === 'line') { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); }
+      else if (kind === 'rect') { ctx.rect(p.x, p.y, q.x - p.x, q.y - p.y); }
+      else { ctx.ellipse((p.x + q.x) / 2, (p.y + q.y) / 2, Math.abs(q.x - p.x) / 2, Math.abs(q.y - p.y) / 2, 0, 0, Math.PI * 2); }
+      ctx.stroke();
+    });
+  }
+  function spray(p) {
+    ctx.fillStyle = colorNow();
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * size * 1.5;
+      const x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
+      ctx.fillRect(x, y, 2, 2);
+      if (mirror) ctx.fillRect(cv.width - x, y, 2, 2);
+    }
+  }
+  function drawStamp(p) {
+    const r = size * 2;
+    ctx.fillStyle = colorNow(); ctx.strokeStyle = colorNow();
+    ctx.beginPath();
+    if (stampKind === 'star') {
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 ? r / 2 : r, ang = -Math.PI / 2 + i * Math.PI / 5;
+        const x = p.x + rad * Math.cos(ang), y = p.y + rad * Math.sin(ang);
+        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      }
+      ctx.closePath(); ctx.fill();
+    } else if (stampKind === 'heart') {
+      ctx.moveTo(p.x, p.y + r * 0.9);
+      ctx.bezierCurveTo(p.x - r * 1.4, p.y + r * 0.1, p.x - r * 0.6, p.y - r * 1.0, p.x, p.y - r * 0.3);
+      ctx.bezierCurveTo(p.x + r * 0.6, p.y - r * 1.0, p.x + r * 1.4, p.y + r * 0.1, p.x, p.y + r * 0.9);
+      ctx.fill();
+    } else {
+      ctx.arc(p.x, p.y, r * 0.6, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = Math.max(2, size / 2);
+      for (let i = 0; i < 8; i++) {
+        const ang = i * Math.PI / 4;
+        ctx.beginPath();
+        ctx.moveTo(p.x + r * 0.8 * Math.cos(ang), p.y + r * 0.8 * Math.sin(ang));
+        ctx.lineTo(p.x + r * 1.2 * Math.cos(ang), p.y + r * 1.2 * Math.sin(ang));
+        ctx.stroke();
+      }
+    }
+  }
+  function floodFill(x0, y0, fillHex) {
+    const img = grab(), d = img.data, W = cv.width, Hh = cv.height;
+    const xi = Math.floor(x0), yi = Math.floor(y0);
+    const i0 = (yi * W + xi) * 4;
+    const tr = d[i0], tg = d[i0 + 1], tb = d[i0 + 2], ta = d[i0 + 3];
+    const f = [1, 3, 5].map(i => parseInt(fillHex.slice(i, i + 2), 16));
+    if (tr === f[0] && tg === f[1] && tb === f[2]) return;
+    const tol = 40;
+    const stack = [[xi, yi]];
+    while (stack.length) {
+      const [x, y] = stack.pop();
+      if (x < 0 || y < 0 || x >= W || y >= Hh) continue;
+      const i = (y * W + x) * 4;
+      if (d[i] === f[0] && d[i + 1] === f[1] && d[i + 2] === f[2]) continue; // уже залито
+      if (Math.abs(d[i] - tr) > tol || Math.abs(d[i + 1] - tg) > tol || Math.abs(d[i + 2] - tb) > tol || Math.abs(d[i + 3] - ta) > tol) continue;
+      d[i] = f[0]; d[i + 1] = f[1]; d[i + 2] = f[2]; d[i + 3] = 255;
+      stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+    }
+    put(img);
+  }
+  function pickColor(p) {
+    const d = ctx.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data;
+    base = '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+    shade = 0; $('#bright').value = 0; $('#pick').value = base;
+    setTool('brush'); updSwatch();
+  }
+
+  let down = false, last = null, start = null, shapeBase = null;
   cv.addEventListener('pointerdown', e => {
     cv.setPointerCapture(e.pointerId);
+    const p = pos(e);
+    if (tool === 'pick') return pickColor(p);
     snap();
-    drawing = true;
-    last = pos(e);
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(last.x, last.y, size / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = tool === 'eraser' ? 1 : alpha;
+    down = true; last = p; start = p;
+    if (tool === 'fill') { floodFill(p.x, p.y, colorNow()); return up(); }
+    if (tool === 'stamp') { drawStamp(p); if (mirror) drawStamp(mirrorX(p)); return up(); }
+    if (tool === 'brush' || tool === 'eraser') {
+      const c = tool === 'eraser' ? '#ffffff' : colorNow();
+      dotAt(p, c); if (mirror) dotAt(mirrorX(p), c);
+    }
+    if (tool === 'spray') spray(p);
+    if (tool === 'line' || tool === 'rect' || tool === 'ellipse') shapeBase = grab();
   });
   cv.addEventListener('pointermove', e => {
-    if (!drawing) return;
+    if (!down) return;
     const p = pos(e);
-    ctx.strokeStyle = color; ctx.lineWidth = size;
-    ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-    last = p;
+    if (tool === 'brush' || tool === 'eraser') {
+      const c = tool === 'eraser' ? '#ffffff' : colorNow();
+      seg(last, p, c);
+      if (mirror) seg(mirrorX(last), mirrorX(p), c);
+      last = p;
+    } else if (tool === 'spray') {
+      spray(p);
+    } else if (shapeBase) {
+      put(shapeBase);
+      drawShape(tool, start, p);
+    }
   });
-  const stop = () => { drawing = false; };
-  cv.addEventListener('pointerup', stop);
-  cv.addEventListener('pointercancel', stop);
+  function up() {
+    if (!down) return;
+    down = false; shapeBase = null; ctx.globalAlpha = 1;
+  }
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
 
+  // панель инструментов
+  document.querySelectorAll('.tool').forEach(b => b.onclick = () => setTool(b.dataset.tool));
   document.querySelectorAll('.sw').forEach(b => b.onclick = () => {
-    color = b.dataset.col;
-    document.querySelectorAll('.sw').forEach(x => x.classList.toggle('on', x === b));
+    base = b.dataset.col; $('#pick').value = base;
+    if (tool === 'eraser' || tool === 'pick') setTool('brush');
+    updSwatch();
   });
-  document.querySelectorAll('.size').forEach(b => b.onclick = () => {
-    size = +b.dataset.size;
-    document.querySelectorAll('.size').forEach(x => x.classList.toggle('on', x === b));
-  });
-  $('#eraser').onclick = () => { color = '#ffffff'; document.querySelectorAll('.sw').forEach(x => x.classList.remove('on')); };
-  $('#undo').onclick = () => { if (history.length) ctx.putImageData(history.pop(), 0, 0); };
+  $('#pick').oninput = (e) => {
+    base = e.target.value;
+    if (tool === 'eraser' || tool === 'pick') setTool('brush');
+    updSwatch();
+  };
+  $('#bright').oninput = (e) => { shade = +e.target.value / 100; updSwatch(); };
+  $('#size').oninput = (e) => { size = +e.target.value; };
+  $('#alpha').oninput = (e) => { alpha = +e.target.value / 100; };
+  $('#mirror').onchange = (e) => { mirror = e.target.checked; };
+  $('#stamp').onchange = (e) => { stampKind = e.target.value; };
+  $('#undo').onclick = () => { if (hist.length) { redo.push(grab()); put(hist.pop()); } };
+  $('#redo').onclick = () => { if (redo.length) { hist.push(grab()); put(redo.pop()); } };
   $('#clear').onclick = () => { snap(); paintBase(); };
 
   const submit = () => send(cv.toDataURL('image/png'));

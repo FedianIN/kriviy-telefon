@@ -36,6 +36,8 @@ function makeRoom(code, permanent) {
   };
 }
 rooms.set(ROOM_CODE, makeRoom(ROOM_CODE, true));
+// Тестовая комната: один человек может играть за всех троих с одного устройства
+rooms.set('TEST', makeRoom('TEST', true));
 
 // Создатель комнаты: Игорь в постоянной комнате, иначе первый игрок
 function isHost(room, p) {
