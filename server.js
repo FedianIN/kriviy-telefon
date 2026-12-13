@@ -9,16 +9,28 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const INDEX = path.join(__dirname, 'public', 'index.html');
-const SECONDS = { write: 30, draw: 60, guess: 30 };
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
+
+// Режимы игры. pattern: 'chain' — фраза → рисунок → угадывание, 'sketch' — фраза → рисунки по кругу.
+const MODES = {
+  classic: { name: 'Классика', pattern: 'chain', write: 30, draw: 60, guess: 30 },
+  fast:    { name: 'Быстрая', pattern: 'chain', write: 15, draw: 30, guess: 15 },
+  long:    { name: 'Долгая',  pattern: 'chain', write: 60, draw: 90, guess: 45 },
+  sketch:  { name: 'Только рисунки', pattern: 'sketch', write: 30, draw: 60, guess: 0 },
+};
 
 const rooms = new Map();   // код комнаты -> комната
 const players = new Map(); // pid -> игрок
 
 const mod = (a, n) => ((a % n) + n) % n;
-const stageOf = (s) => (s === 0 ? 'write' : s % 2 === 1 ? 'draw' : 'guess');
 const uid = () => crypto.randomBytes(16).toString('hex');
+
+function stageOf(room, s) {
+  if (s === 0) return 'write';
+  if (room.cfg.pattern === 'sketch') return 'draw';
+  return s % 2 === 1 ? 'draw' : 'guess';
+}
 
 function newCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -42,6 +54,9 @@ function lobbyInfo(room, p) {
     code: room.code,
     phase: room.phase,
     host: room.players[0] === p,
+    mode: room.modeKey,
+    modeName: MODES[room.modeKey].name,
+    modes: Object.entries(MODES).map(([key, m]) => ({ key, name: m.name })),
     players: room.players.map((x) => ({ name: x.name, online: !!x.sse })),
   };
 }
@@ -58,7 +73,7 @@ function sanitize(stage, value) {
 
 function record(room, p, value) {
   const s = room.step;
-  const stage = stageOf(s);
+  const stage = stageOf(room, s);
   room.chains[p.chain].items[s] = {
     type: stage === 'draw' ? 'draw' : 'text',
     value: sanitize(stage, value),
@@ -68,11 +83,12 @@ function record(room, p, value) {
 
 function taskFor(room, p) {
   const s = room.step;
-  const stage = stageOf(s);
+  const stage = stageOf(room, s);
   const t = { step: s, stage, deadline: room.deadline };
   if (s > 0) {
     const prev = room.chains[p.chain].items[s - 1];
-    if (stage === 'draw') t.prompt = prev.value;
+    // предыдущая запись — текст (показываем фразу) или рисунок (показываем картинку)
+    if (prev.type === 'text') t.prompt = prev.value;
     else t.image = prev.value; // может быть null, если рисунок не сдали
   }
   return t;
@@ -81,7 +97,7 @@ function taskFor(room, p) {
 function statusFor(room) {
   return {
     step: room.step,
-    stage: stageOf(room.step),
+    stage: stageOf(room, room.step),
     total: room.n,
     deadline: room.deadline,
     waiting: room.players.filter((p) => !room.submitted.has(p.pid)).map((p) => p.name),
@@ -102,6 +118,7 @@ function revealData(room) {
 }
 
 function startGame(room) {
+  room.cfg = MODES[room.modeKey];
   room.n = room.players.length;
   room.chains = room.players.map((_, i) => ({ owner: i, items: [] }));
   room.step = 0;
@@ -113,9 +130,10 @@ function startGame(room) {
 function startStep(room) {
   clearTimeout(room.timer);
   if (room.step >= room.n) return finish(room);
-  const stage = stageOf(room.step);
+  const stage = stageOf(room, room.step);
+  const sec = room.cfg[stage];
   room.submitted = new Set();
-  room.deadline = Date.now() + SECONDS[stage] * 1000;
+  room.deadline = Date.now() + sec * 1000;
   room.players.forEach((p, pi) => {
     p.chain = mod(pi - room.step, room.n); // чья цепочка сейчас у этого игрока
     send(p, 'task', taskFor(room, p));
@@ -126,7 +144,7 @@ function startStep(room) {
     room.players.forEach((p) => { if (!room.submitted.has(p.pid)) record(room, p, null); });
     room.step++;
     startStep(room);
-  }, SECONDS[stage] * 1000 + 800);
+  }, sec * 1000 + 800);
 }
 
 function finish(room) {
@@ -214,7 +232,7 @@ function handleApi(pathname, b, res) {
     const name = cleanName(b.name);
     if (!name) return json(res, 400, { error: 'Введите имя' });
     const code = newCode();
-    const room = { code, phase: 'lobby', players: [], chains: [], step: 0, n: 0, submitted: new Set(), timer: null, deadline: 0 };
+    const room = { code, phase: 'lobby', modeKey: 'classic', cfg: MODES.classic, players: [], chains: [], step: 0, n: 0, submitted: new Set(), timer: null, deadline: 0 };
     rooms.set(code, room);
     const p = addPlayer(room, name);
     return json(res, 200, { pid: p.pid, code });
@@ -238,6 +256,15 @@ function handleApi(pathname, b, res) {
   const p = players.get(b.pid);
   if (!p) return json(res, 401, { error: 'Сессия не найдена, войдите заново' });
   const room = p.room;
+
+  if (pathname === '/api/mode') {
+    if (room.players[0] !== p) return json(res, 403, { error: 'Режим выбирает создатель комнаты' });
+    if (room.phase !== 'lobby') return json(res, 409, { error: 'Игра уже идёт' });
+    if (!MODES[b.mode]) return json(res, 400, { error: 'Неизвестный режим' });
+    room.modeKey = b.mode;
+    broadcastLobby(room);
+    return json(res, 200, { ok: true });
+  }
 
   if (pathname === '/api/start') {
     if (room.players[0] !== p) return json(res, 403, { error: 'Начинает создатель комнаты' });
@@ -275,7 +302,7 @@ function handleApi(pathname, b, res) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  // страница на GitLab Pages обращается к серверу с другого домена
+  // страница на GitHub Pages обращается к серверу с другого домена
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');

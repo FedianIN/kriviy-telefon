@@ -189,6 +189,8 @@ function applyLobby(d) {
   S.code = d.code || S.code;
   S.players = d.players || [];
   S.host = !!d.host;
+  S.mode = d.mode || S.mode;
+  S.modes = d.modes || S.modes || [];
 }
 
 /* ---------- Лобби ---------- */
@@ -198,12 +200,16 @@ function showLobby() {
   const link = location.origin + '/?code=' + S.code;
   const list = S.players.map(p => `<li><span>${esc(p.name)}${p.name === S.name ? ' (вы)' : ''}</span>${p.online ? '' : '<span class="off">не в сети</span>'}</li>`).join('');
   const enough = S.players.length >= 2;
+  const modeBlock = (S.modes || []).length ? `<div style="margin-top:14px"><p class="muted">Режим игры</p><div class="row" style="justify-content:center">${S.modes.map(m => S.host
+    ? `<button class="${m.key === S.mode ? '' : 'ghost'}" data-mode="${m.key}">${esc(m.name)}</button>`
+    : `<span class="${m.key === S.mode ? '' : 'muted'}" style="font-weight:800">${m.key === S.mode ? '▶ ' : ''}${esc(m.name)}</span>`).join('')}</div></div>` : '';
   app.innerHTML = `
   <div class="card center">
     <p class="muted">Код комнаты</p>
     <div class="code">${esc(S.code)}</div>
     <p class="muted">Пусть остальные откроют эту ссылку или введут код на главной странице:</p>
     <p class="link">${esc(link)}</p>
+    ${modeBlock}
     <h2 style="margin-top:18px">Игроки (${S.players.length} из 8)</h2>
     <ul class="players">${list}</ul>
     ${S.host
@@ -212,6 +218,10 @@ function showLobby() {
       : `<p class="muted">Ждём, пока создатель начнёт игру…</p>`}
     <p class="err" id="err"></p>
   </div>`;
+  if (S.host) document.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => {
+    try { await api('/api/mode', { pid: S.pid, mode: b.dataset.mode }); }
+    catch (e) { $('#err').textContent = e.message; }
+  });
   if (S.host && $('#start')) $('#start').onclick = async () => {
     try { await api('/api/start', { pid: S.pid }); }
     catch (e) { $('#err').textContent = e.message; }
@@ -271,7 +281,9 @@ function showTask(t) {
   app.innerHTML = `
   <div class="card">
     ${headerBar(t)}
-    <div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>
+    ${t.prompt
+      ? `<div class="prompt">Нарисуйте: «${esc(t.prompt)}»</div>`
+      : `<div class="prompt">Повторите этот рисунок</div>${t.image ? `<img class="shot" src="${t.image}" alt="Образец" style="margin-bottom:12px">` : ''}`}
     <canvas id="cv" width="800" height="520"></canvas>
     <div class="tools">
       ${COLORS.map((col, i) => `<button class="sw${i === 0 ? ' on' : ''}" data-col="${col}" style="background:${col}" aria-label="Цвет ${col}"></button>`).join('')}
