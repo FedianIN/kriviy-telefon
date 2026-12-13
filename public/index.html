@@ -7,7 +7,7 @@
 <style>
 :root{--bg:#141a2e;--ink:#eef1ff;--accent:#3ddc97;--accent2:#ffb020;--card:#1d2542;--line:#33406b;--muted:#9aa6d1}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:linear-gradient(rgba(20,26,46,.86),rgba(20,26,46,.94)),url(assets/bg.png) center/cover fixed;color:var(--ink);min-height:100vh}
 header{padding:14px 20px;display:flex;align-items:center;gap:12px;max-width:760px;margin:0 auto}
 .logo{font-weight:800;font-size:20px;color:var(--accent);flex:1}
 main{max-width:760px;margin:0 auto;padding:4px 16px 48px}
@@ -46,6 +46,7 @@ canvas{background:#fff;border-radius:14px;border:2px solid var(--line);width:100
 </head>
 <body>
 <header>
+  <img src="assets/mascot.png" alt="" style="width:44px;height:44px;border-radius:50%;background:#fff">
   <span class="logo">Кривой телефон</span>
   <button class="ghost" id="exit" style="display:none">Выйти</button>
 </header>
@@ -126,7 +127,8 @@ function renderHome(msg) {
   const preCode = new URLSearchParams(location.search).get('code') || '';
   app.innerHTML = `
   <div class="card">
-    <h1>Кривой телефон</h1>
+    <img src="assets/mascot.png" alt="Маскот игры" style="width:150px;display:block;margin:0 auto 6px;border-radius:50%;background:#fff">
+    <h1 style="text-align:center">Кривой телефон</h1>
     <p class="muted">Каждый пишет фразу, соседи рисуют и угадывают по кругу. Игроки могут сидеть за разными компьютерами или телефонами, если все в одной сети.</p>
     <label><b>Кто вы?</b></label>
     <div class="row" id="who" style="margin:10px 0 18px">${PEOPLE.map(n => `<button class="ghost" data-name="${n}">${n}</button>`).join('')}</div>
